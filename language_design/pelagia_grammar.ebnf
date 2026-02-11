@@ -1,0 +1,446 @@
+(* Pelagia Grammar (EBNF) - Draft v0.1
+   Scope: parser-level syntax for Semantic/Protocol/Onchain/Lego/Verify blocks.
+   Note: many safety constraints are semantic checks in type rules, not pure grammar.
+*)
+
+program             = { top_decl } ;
+
+top_decl            = import_decl
+                    | chain_decl
+                    | address_decl
+                    | model_decl
+                    | interface_decl
+                    | adapter_decl
+                    | protocol_decl
+                    | composition_decl
+                    | bridge_decl
+                    | onchain_contract_decl
+                    | verify_decl
+                    | scenario_decl
+                    | risk_topology_decl
+                    | dependency_graph_decl
+                    ;
+
+(* -------------------------------------------------------------------------- *)
+(* Imports *)
+(* -------------------------------------------------------------------------- *)
+
+import_decl         = "import", string_lit, [ "as", ident ], ";" ;
+
+(* -------------------------------------------------------------------------- *)
+(* Chain / Address / Onchain *)
+(* -------------------------------------------------------------------------- *)
+
+chain_decl          = "chain", ident, "{", { chain_field }, "}" ;
+chain_field         = "chain_id", ":", integer_lit, ";"
+                    | "finality", ":", duration_expr, ";"
+                    | "rpc", ":", string_lit, ";"
+                    ;
+
+address_decl        = "address", ident, ":", type_expr, "=", address_lit, ";" ;
+
+onchain_contract_decl
+                    = "onchain", "contract", ident, "on", ident, "at", ident, "{",
+                      { onchain_contract_item }, "}" ;
+
+onchain_contract_item
+                    = "abi", ":", string_lit, ";"
+                    | view_fn_decl
+                    | event_decl
+                    ;
+
+view_fn_decl        = "view", "fn", ident, "(", [ param_list ], ")", "->", type_expr, ";" ;
+event_decl          = "event", ident, "(", [ param_list ], ")", ";" ;
+
+source_decl         = "source", ident, ":", type_expr, "{", { source_field }, "}" ;
+source_field        = "from", source_from_expr, ";"
+                    | "at", block_selector, ";"
+                    | "decode", "as", type_expr, ";"
+                    | "trust", trust_level, ";"
+                    | "freshness", "<=", duration_expr, ";"
+                    | "with", "proof", type_expr, ";"
+                    | "verify", ident, [ "against", ident ], ";"
+                    ;
+
+source_from_expr    = dotted_ident, "(", [ arg_list ], ")"
+                    | "storage", ident, "at", ident, "slot", string_lit
+                    ;
+
+stream_decl         = "stream", ident, "from", dotted_ident, "{",
+                      { stream_field }, "}" ;
+stream_field        = "filter", expr, ";"
+                    | "window", duration_expr, ";"
+                    | "derive", ident, "=", expr, ";"
+                    ;
+
+block_selector      = "latest"
+                    | "latest", "-", integer_lit
+                    | integer_lit
+                    ;
+
+trust_level         = "Trusted" | "VerifiedByProof" | "Optimistic" ;
+
+(* -------------------------------------------------------------------------- *)
+(* Model Layer *)
+(* -------------------------------------------------------------------------- *)
+
+model_decl          = "model", ident, [ generic_param_decl ], "{", { model_item }, "}" ;
+
+model_item          = asset_decl
+                    | entity_decl
+                    | relation_decl
+                    | derive_decl
+                    | constraint_decl
+                    | invariant_decl
+                    | exposure_decl
+                    | collateral_decl
+                    | let_decl
+                    ;
+
+asset_decl          = "asset", ident, [ "{", { key_value_field }, "}" ] ;
+entity_decl         = "entity", ident, ";" ;
+
+relation_decl       = "relation", ident, ":", type_expr, ";" ;
+
+derive_decl         = "derive", ident, "(", [ param_list ], ")", ":", type_expr,
+                      "=", expr, ";" ;
+
+constraint_decl     = "constraint", ident, ":", expr, ";" ;
+invariant_decl      = "invariant", ident, ":", expr, ";" ;
+
+exposure_decl       = "exposure", ident, "{", { exposure_field }, "}" ;
+exposure_field      = "trigger", ":", expr, ";"
+                    | "propagation", ":", expr, ";"
+                    | "impact", ":", expr, ";"
+                    | "severity", ":", ident, ";"
+                    | sensitivity_decl
+                    ;
+
+sensitivity_decl    = "sensitivity", ident, "{", { key_value_field }, "}" ;
+
+collateral_decl     = "collateral", "<", ident, ",", ident, ">", "{",
+                      { key_value_field }, "}" ;
+
+(* -------------------------------------------------------------------------- *)
+(* Protocol Layer *)
+(* -------------------------------------------------------------------------- *)
+
+protocol_decl       = "protocol", ident, [ generic_param_decl ],
+                      [ "implements", type_expr ],
+                      "{", { protocol_item }, "}" ;
+
+protocol_item       = state_decl
+                    | struct_decl
+                    | operation_decl
+                    | process_decl
+                    | fn_decl
+                    | governance_decl
+                    | use_decl
+                    | source_decl
+                    | stream_decl
+                    | on_data_failure_decl
+                    | dependency_graph_decl
+                    | risk_firewall_decl
+                    | let_decl
+                    ;
+
+state_decl          = "state", "{", { state_field }, "}" ;
+state_field         = ident, ":", type_expr, [ "=", expr ], ";" ;
+
+struct_decl         = "struct", ident, "{", { struct_field }, "}" ;
+struct_field        = ident, ":", type_expr, [ "=", expr ], ";" ;
+
+operation_decl      = [ "atomic" ], "operation", ident, "(",
+                      [ param_list ], ")", operation_body ;
+
+operation_body      = "{", { operation_item }, "}" ;
+operation_item      = caller_decl
+                    | require_block
+                    | transition_block
+                    | flow_block
+                    | ensure_block
+                    | emit_stmt
+                    | let_decl
+                    | stmt
+                    ;
+
+caller_decl         = "caller", ":", type_expr, ";" ;
+
+require_block       = "require", block_expr ;
+transition_block    = "transition", block_stmt ;
+flow_block          = "flow", "{", { flow_stmt }, "}" ;
+ensure_block        = "ensure", block_expr ;
+
+flow_stmt           = ident, ":", ident, "from", expr, "to", expr, ";"
+                    | ident, ":", ident, "minted", "to", expr, ";"
+                    | ident, ":", ident, "burned", "from", expr, ";"
+                    ;
+
+process_decl        = "process", ident, "(",
+                      [ param_list ], ")", [ "per", ident ], block_stmt ;
+
+fn_decl             = [ "pure" ], "fn", ident, "(",
+                      [ param_list ], ")", "->", type_expr, block_stmt ;
+
+governance_decl     = "governance", [ ident ], "{", { governance_item }, "}" ;
+governance_item     = "mechanism", ":", expr, ";"
+                    | "adjustable", "{", { adjustable_field }, "}"
+                    | "precheck", block_expr
+                    | "governance_invariant", block_expr
+                    | "upgrade_policy", "{", { stmt }, "}"
+                    ;
+adjustable_field    = ident, ":", range_expr, ";" ;
+
+use_decl            = "use", ( "protocol" | "adapter" ), ident, [ "as", ident ], ";" ;
+
+on_data_failure_decl
+                    = "on_data_failure", ident, "{", { stmt }, "}" ;
+
+(* -------------------------------------------------------------------------- *)
+(* Lego / Composition / Bridge *)
+(* -------------------------------------------------------------------------- *)
+
+interface_decl      = "interface", ident, [ generic_param_decl ], "{",
+                      { capability_decl }, "}" ;
+
+capability_decl     = "capability", ident, "(",
+                      [ param_list ], ")", [ "->", type_expr ], ";" ;
+
+adapter_decl        = "adapter", ident, [ "implements", type_expr ], "{",
+                      { adapter_item }, "}" ;
+
+adapter_item        = "bind", "protocol", ":", ident, ";"
+                    | map_decl
+                    | let_decl
+                    ;
+
+map_decl            = "map", ident, "(", [ param_list ], ")", block_stmt ;
+
+composition_decl    = "composition", ident,
+                      [ "mode", composition_mode ],
+                      "{", { composition_item }, "}" ;
+
+composition_mode    = "atomic" | "saga" | "best_effort" ;
+
+composition_item    = use_decl
+                    | operation_decl
+                    | step_decl
+                    | compensate_decl
+                    | let_decl
+                    ;
+
+step_decl           = "step", ident, ";" ;
+compensate_decl     = "compensate", ident, block_stmt ;
+
+bridge_decl         = "bridge", ident, "{", { bridge_item }, "}" ;
+bridge_item         = "chains", "{", ident, { ",", ident }, "}", ";"
+                    | "message_model", "{", { key_value_field }, "}"
+                    | operation_decl
+                    | invariant_decl
+                    ;
+
+(* -------------------------------------------------------------------------- *)
+(* Verify / Scenario / Risk Topology *)
+(* -------------------------------------------------------------------------- *)
+
+verify_decl         = "verify", ident, "{", { property_decl }, "}" ;
+property_decl       = "property", ident, ":", expr, ";"
+                    | "property", ident, block_expr
+                    ;
+
+scenario_decl       = "scenario", ident, [ "for", ident ], "{",
+                      { scenario_item }, "}" ;
+
+scenario_item       = "initial_state", block_stmt
+                    | "events", block_stmt
+                    | "assert", block_expr
+                    | "replay", "chain", ident, "blocks", "[",
+                      integer_lit, "..", integer_lit, "]", ";"
+                    | "inject", expr, ";"
+                    | "monte_carlo", "(", "runs", ":", integer_lit, ")", block_stmt
+                    ;
+
+risk_topology_decl  = "risk_topology", ident, "{", { risk_topology_item }, "}" ;
+risk_topology_item  = "protocols", ":", "[", ident, { ",", ident }, "]", ";"
+                    | "edge", ident, "->", ident, "label", ident, ";"
+                    | "cascade", "trigger", ":", expr, ";"
+                    | "output", ":", "[", ident, { ",", ident }, "]", ";"
+                    ;
+
+dependency_graph_decl
+                    = "dependency_graph", "{", { dependency_item }, "}" ;
+dependency_item     = ident, "->", ident, "kind", ident, ";" ;
+
+risk_firewall_decl  = "risk_firewall", "{", { stmt }, "}" ;
+
+(* -------------------------------------------------------------------------- *)
+(* Statements / Blocks *)
+(* -------------------------------------------------------------------------- *)
+
+stmt                = assign_stmt
+                    | if_stmt
+                    | for_stmt
+                    | call_stmt
+                    | return_stmt
+                    | pause_stmt
+                    | allow_stmt
+                    | assert_stmt
+                    | let_decl
+                    ;
+
+assign_stmt         = lvalue, assign_op, expr, ";" ;
+assign_op           = "=" | "+=" | "-=" | "*=" | "/=" ;
+
+lvalue              = ident
+                    | ident, "[", expr, "]"
+                    | dotted_ident
+                    ;
+
+if_stmt             = "if", expr, block_stmt, [ "else", block_stmt ] ;
+for_stmt            = "for", ident, "in", expr, block_stmt ;
+call_stmt           = call_expr, ";" ;
+return_stmt         = "return", [ expr ], ";" ;
+pause_stmt          = "pause", "(", ident, { ",", ident }, ")", ";" ;
+allow_stmt          = "allow", expr, ";" ;
+assert_stmt         = "assert", expr, ";" ;
+
+let_decl            = "let", ident, [ ":", type_expr ], "=", expr, ";" ;
+
+emit_stmt           = "emit", ident, "(", [ arg_list ], ")", ";" ;
+
+block_stmt          = "{", { stmt }, "}" ;
+block_expr          = "{", expr, { ";", expr }, [ ";" ], "}" ;
+
+(* -------------------------------------------------------------------------- *)
+(* Types *)
+(* -------------------------------------------------------------------------- *)
+
+type_expr           = fn_type
+                    | union_type
+                    | tuple_type
+                    | generic_type
+                    | simple_type
+                    ;
+
+simple_type         = ident ;
+
+generic_type        = ident, "<", type_expr, { ",", type_expr }, ">" ;
+tuple_type          = "(", type_expr, ",", type_expr, { ",", type_expr }, ")" ;
+union_type          = type_expr_atom, "|", type_expr_atom, { "|", type_expr_atom } ;
+type_expr_atom      = generic_type | tuple_type | simple_type ;
+
+fn_type             = "fn", "(", [ type_list ], ")", "->", type_expr ;
+type_list           = type_expr, { ",", type_expr } ;
+
+generic_param_decl  = "<", generic_param, { ",", generic_param }, ">" ;
+generic_param       = ident, [ ":", ident ] ;
+
+param_list          = param, { ",", param } ;
+param               = ident, ":", type_expr ;
+arg_list            = expr, { ",", expr } ;
+
+range_expr          = "Range", "(", expr, ",", expr, ")" ;
+
+(* -------------------------------------------------------------------------- *)
+(* Expressions *)
+(* -------------------------------------------------------------------------- *)
+
+expr                = logic_or ;
+
+logic_or            = logic_and, { "or", logic_and } ;
+logic_and           = equality, { "and", equality } ;
+equality            = compare, { ( "==" | "!=" ), compare } ;
+compare             = additive, { ( "<" | "<=" | ">" | ">=" ), additive } ;
+additive            = multiplicative, { ( "+" | "-" ), multiplicative } ;
+multiplicative      = unary, { ( "*" | "/" | "%" ), unary } ;
+unary               = [ "not" | "-" ], postfix ;
+postfix             = primary, { postfix_tail } ;
+postfix_tail        = ".", ident
+                    | ".", ident, "(", [ arg_list ], ")"
+                    | "(", [ arg_list ], ")"
+                    | "[", expr, "]"
+                    ;
+
+primary             = literal
+                    | ident
+                    | dotted_ident
+                    | "(", expr, ")"
+                    | if_expr
+                    | quant_expr
+                    | list_expr
+                    | map_expr
+                    | satisfies_expr
+                    ;
+
+if_expr             = "if", expr, "then", expr, "else", expr ;
+satisfies_expr      = "satisfies", dotted_ident, [ "after", block_stmt ] ;
+
+quant_expr          = ( "forall" | "exists" ), quant_bind,
+                      { ",", quant_bind }, "=>", expr ;
+quant_bind          = ident, ":", type_expr ;
+
+list_expr           = "[", [ expr, { ",", expr } ], "]" ;
+map_expr            = "{", [ map_entry, { ",", map_entry } ], "}" ;
+map_entry           = expr, ":", expr ;
+
+dotted_ident        = ident, ".", ident, { ".", ident } ;
+
+(* -------------------------------------------------------------------------- *)
+(* Literals *)
+(* -------------------------------------------------------------------------- *)
+
+literal             = integer_lit
+                    | decimal_lit
+                    | bool_lit
+                    | string_lit
+                    | duration_lit
+                    | address_lit
+                    ;
+
+bool_lit            = "true" | "false" ;
+
+integer_lit         = digit, { digit | "_" } ;
+decimal_lit         = digit, { digit | "_" }, ".", digit, { digit | "_" } ;
+string_lit          = "\"", { string_char }, "\"" ;
+duration_lit        = integer_lit, ( "ms" | "s" | "m" | "h" | "d" | "w" ) ;
+address_lit         = "\"0x", hex_digit, { hex_digit }, "\"" ;
+
+duration_expr       = duration_lit
+                    | integer_lit, ".", ( "milliseconds" | "seconds" | "minutes"
+                                         | "hours" | "days" | "weeks" )
+                    ;
+
+string_char         = ? any character except " and newline ? ;
+
+digit               = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" ;
+hex_digit           = digit | "a" | "b" | "c" | "d" | "e" | "f"
+                            | "A" | "B" | "C" | "D" | "E" | "F" ;
+
+ident               = ident_start, { ident_part } ;
+ident_start         = "_" | letter ;
+ident_part          = ident_start | digit ;
+letter              = "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j"
+                    | "k" | "l" | "m" | "n" | "o" | "p" | "q" | "r" | "s" | "t"
+                    | "u" | "v" | "w" | "x" | "y" | "z"
+                    | "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "I" | "J"
+                    | "K" | "L" | "M" | "N" | "O" | "P" | "Q" | "R" | "S" | "T"
+                    | "U" | "V" | "W" | "X" | "Y" | "Z" ;
+
+(* -------------------------------------------------------------------------- *)
+(* Reserved Keywords (lexer-level) *)
+(* -------------------------------------------------------------------------- *)
+(* import, chain, chain_id, finality, rpc, address, onchain, contract, on, at,
+   abi, view, fn, event, source, from, decode, as, trust, freshness, with, proof,
+   verify, against, stream, filter, window, derive, model, asset, entity, relation,
+   constraint, invariant, exposure, trigger, propagation, impact, severity,
+   sensitivity, collateral, protocol, implements, state, struct, operation, atomic,
+   caller, require, transition, flow, ensure, emit, process, per, pure, governance,
+   mechanism, adjustable, precheck, governance_invariant, upgrade_policy, use,
+   adapter, interface, capability, bind, map, composition, mode, saga, best_effort,
+   step, compensate, bridge, chains, message_model, scenario, initial_state, events,
+   assert, replay, blocks, inject, monte_carlo, runs, risk_topology, protocols,
+   edge, label, cascade, output, dependency_graph, kind, risk_firewall, let, if,
+   then, else, for, in, return, pause, allow, satisfies, after, forall, exists,
+   and, or, not, true, false
+*)
+

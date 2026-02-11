@@ -1,0 +1,885 @@
+*Thinking...*
+
+> The user wants me to design a perfect decentralized finance language that fuses the best ideas from both FMAL (designed by GPT-5-Chat) and Reef (designed by me/Claude in a previous conversation). Let me carefully analyze what each brought to the table and create a unified, superior design.
+> 
+> From the context:
+> - **FMAL** strengths: Pure declarative semantics, mathematical rigor, Value/Relation/Time triple-domain system, platform-agnostic, continuous risk modeling, algebraic graph for fund flows, formal verification friendly, ontology-level abstraction
+> - **Reef** strengths: Strong dimensional type system (`Amount<Asset>`, `Price<A,B>`), executable semantics, protocol/state/operation/flow/derive/risk/invariant structure, temporal triggers, compose/atomic cross-protocol composition, chain/endpoint cross-chain modeling, governance modeling, complete toolchain vision
+> 
+> 
+> - **The fusion** needs FMAL's mathematical rigor as the semantic foundation while incorporating Reef's dimensional type safety and execution completeness, supporting both continuous and discrete modeling with platform-agnostic semantics that compile to specific targets, built-in formal verification, and risk as a first-class concern. I'm calling this "Coral" to extend the reef metaphor, and now I'm diving into the comprehensive design.
+> 
+> - I'll structure this as a full language specification covering philosophy, layered architecture, the type system that bridges dimensional safety with algebraic semantics, core constructs, risk and verification, composition mechanisms, governance, toolchain, and concrete protocol examples. Since the user is communicating in Chinese, I'll write this in Chinese.
+
+# Coral：去中心化金融统一建模与执行语言
+
+*融合 FMAL 的数学语义根基与 Reef 的工程执行能力*
+
+---
+
+## 一、设计哲学
+
+Coral 的核心信念是：**金融协议的正确性应当从数学真理出发，经由形式化验证，最终抵达可执行代码——三者使用同一种语言表达。**
+
+传统路径中，金融模型由数学家用公式描述，由工程师用代码实现，由审计师用自然语言验证——三者之间的翻译鸿沟是系统性风险的根源。Coral 拒绝这种割裂。它在语言层面统一了三个世界：语义层（模型是什么）、验证层（模型为什么安全）、执行层（模型如何运行）。
+
+Coral 的五条设计原则如下。第一，**语义先于执行**——每一个可执行的协议必须对应一个可推理的数学模型。第二，**量纲即类型**——金融量的单位、币种、时间维度在编译期完全检查，不存在"无单位的数字"。第三，**流守恒为公理**——资产不能凭空产生或消失，编译器自动证明每条路径的流守恒性。第四，**风险是一等公民**——风险不是事后分析，而是语言内建的语义概念，与状态和操作同等重要。第五，**平台无关，目标多样**——同一份 Coral 源码可编译到 EVM、Move、Daml，也可导出为形式化证明目标（SMT-LIB、Coq）或风险分析图谱。
+
+---
+
+## 二、分层架构
+
+Coral 内部由三个语义层组成，从上到下分别是模型层（Model Layer）、协议层（Protocol Layer）和目标层（Target Layer）。三层共享同一套类型系统和约束传播机制，但各自承担不同的语义职责。
+
+**模型层**继承了 FMAL 的精髓。它是纯声明式的数学语义空间，定义资产本体、关系拓扑、约束方程和风险域。模型层不包含任何状态变更或操作语义——它只回答"这个金融结构在数学上是什么"。模型层的产出是一张带约束注解的代数关系图（Algebraic Constraint Graph），可以独立于任何协议进行符号推理、敞口分析和压力测试。
+
+**协议层**继承了 Reef 的工程能力。它在模型层之上定义角色、状态机、操作语义、时间触发器和治理规则。协议层的每一个 `operation` 必须引用模型层的约束作为前置和后置条件，编译器会自动检查操作是否违反模型层声明的不变量。协议层的产出是带完整行为语义的协议规范，可以进行状态空间探索和场景模拟。
+
+**目标层**是编译后端。它将协议层的语义编译为具体平台的可执行代码（Solidity、Move、CosmWasm）、形式验证目标（SMT-LIB、TLA+）、风控分析输入（JSON 图谱、Monte Carlo 配置）或人类可读的审计报告。
+
+三层之间的关系用一句话概括：**模型层定义真理，协议层定义行为，目标层定义实现。**
+
+---
+
+## 三、类型系统
+
+Coral 的类型系统是整个语言的骨骼。它融合了 FMAL 的三域语义（Value、Relation、Time）与 Reef 的量纲安全机制，形成统一的**量纲代数类型系统（Dimensional Algebraic Type System）**。
+
+### 3.1 基础量纲类型
+
+```coral
+// 资产量：携带币种信息的数值
+type Amount<A: Asset>
+
+// 价格：两种资产之间的汇率，量纲为 B/A
+type Price<A: Asset, B: Asset>
+
+// 利率：无量纲但携带时间基准
+type Rate<T: TimeBase>
+
+// 时间点与时间段
+type Timestamp
+type Duration
+
+// 比率：无量纲，范围 [0, 1]
+type Ratio
+```
+
+编译器在类型推导时执行完整的量纲代数。`Amount<ETH> * Price<ETH, USD>` 的结果类型自动推导为 `Amount<USD>`。`Amount<ETH> + Amount<BTC>` 会产生编译错误。`Amount<ETH> / Amount<ETH>` 的结果类型是 `Ratio`。这种检查完全在编译期完成，运行时零开销。
+
+### 3.2 关系类型
+
+这是从 FMAL 继承并扩展的核心设计。Coral 将金融实体之间的关系提升为一等类型：
+
+```coral
+// 债权关系：A 对 B 持有数量为 V 的债权
+type Claim<A: Entity, B: Entity, V: Amount>
+
+// 抵押关系：资产 C 为债务 D 提供担保，折扣率为 r
+type Collateral<C: Asset, D: Asset, haircut: Ratio>
+
+// 流关系：从源到汇的定向资产流
+type Flow<from: Entity, to: Entity, asset: Asset>
+
+// 敞口：实体对某风险因子的暴露程度
+type Exposure<E: Entity, F: RiskFactor>
+```
+
+关系类型不只是标签——它们携带代数结构。编译器可以对关系图进行拓扑分析，自动检测循环依赖、级联清算风险和流守恒违反。
+
+### 3.3 时间域类型
+
+```coral
+// 连续时间函数：从时间到某类型的映射
+type Continuous<T> = Timestamp -> T
+
+// 离散时间序列
+type Series<T> = List<(Timestamp, T)>
+
+// 时间条件
+type TemporalCondition = before(Timestamp) | after(Timestamp) | between(Timestamp, Timestamp) | periodic(Duration)
+```
+
+这允许 Coral 同时表达连续数学模型（如 Black-Scholes 中的价格路径）和离散链上事件（如每个区块的状态更新），并在编译时检查两者之间的一致性。
+
+---
+
+## 四、模型层语法
+
+模型层使用 `model` 关键字定义，内部只包含声明式结构。
+
+### 4.1 资产与实体本体
+
+```coral
+model LendingCore {
+    
+    // 资产本体定义
+    asset ETH {
+        decimals: 18
+        volatility_class: high
+        oracle: ChainlinkV3
+    }
+    
+    asset USDC {
+        decimals: 6
+        volatility_class: stable
+        oracle: ChainlinkV3
+    }
+    
+    // 实体角色
+    entity Lender
+    entity Borrower
+    entity Protocol
+    
+    // 关系定义：借贷的数学本质
+    relation deposit: Flow<Lender, Protocol, asset>
+    relation borrow: Flow<Protocol, Borrower, asset>
+    relation interest: Flow<Borrower, Protocol, asset>
+    relation repay: Flow<Borrower, Protocol, asset>
+    
+    // 派生量
+    derive utilization(a: Asset): Ratio =
+        total_borrowed(a) / total_deposited(a)
+    
+    derive borrow_rate(a: Asset): Rate<Annual> =
+        base_rate + utilization(a) * slope
+        where slope = if utilization(a) < kink then slope1 else slope2
+    
+    derive supply_rate(a: Asset): Rate<Annual> =
+        borrow_rate(a) * utilization(a) * (1 - reserve_factor)
+    
+    // 抵押关系
+    collateral<ETH, USDC> {
+        loan_to_value: 0.80
+        liquidation_threshold: 0.85
+        liquidation_penalty: 0.05
+    }
+    
+    // 数学约束（不变量）
+    invariant flow_conservation {
+        description: "资产流入总量恒等于流出总量"
+        forall a: Asset =>
+            sum(flow_in(Protocol, a)) == sum(flow_out(Protocol, a)) + reserves(a)
+    }
+    
+    invariant solvency {
+        description: "协议始终有偿付能力"
+        forall t: Timestamp =>
+            total_assets(t) >= total_liabilities(t)
+    }
+    
+    invariant collateral_adequacy {
+        description: "每笔借款都有充足抵押"
+        forall b: Borrower =>
+            collateral_value(b) * liquidation_threshold >= debt_value(b)
+    }
+    
+    // 风险域
+    exposure protocol_risk {
+        factors: [utilization, oracle_price, interest_rate]
+        
+        sensitivity utilization_shock {
+            when utilization(any) > 0.95 =>
+                available_liquidity < withdrawal_demand
+                severity: critical
+        }
+        
+        sensitivity oracle_failure {
+            when oracle.staleness > 1.hour =>
+                price_uncertainty: unbounded
+                severity: critical
+        }
+        
+        cascade liquidation_spiral {
+            trigger: price_drop(ETH, 30%)
+            propagation: liquidation -> sell_pressure -> further_price_drop
+            amplification_factor: estimated(1.2..2.5)
+        }
+    }
+}
+```
+
+注意模型层的关键特征：没有任何 `if-then-do` 形式的命令式逻辑。所有内容都是对金融关系的数学声明。`derive` 定义函数关系，`invariant` 定义必须永远成立的约束，`exposure` 定义风险因子及其传播方式。
+
+### 4.2 模型组合
+
+模型可以被组合以构建更复杂的金融结构：
+
+```coral
+model StablecoinLending = compose {
+    use LendingCore
+    use OracleModel
+    use StablecoinPeg {
+        // 特化参数
+        target_peg: 1.0 USD
+        deviation_tolerance: 0.02
+    }
+    
+    // 跨模型约束
+    cross_invariant peg_aware_liquidation {
+        when StablecoinPeg.deviation > deviation_tolerance =>
+            LendingCore.liquidation_threshold adjusted_by deviation
+    }
+}
+```
+
+---
+
+## 五、协议层语法
+
+协议层使用 `protocol` 关键字定义，它**必须引用一个模型**作为语义基础。
+
+```coral
+protocol AquaLend implements LendingCore {
+    
+    // 编译器检查：协议中的所有操作必须满足 LendingCore 的 invariants
+    
+    // 状态定义
+    state {
+        pools: Map<Asset, Pool>
+        positions: Map<(Address, Asset), Position>
+        global_paused: Bool = false
+    }
+    
+    struct Pool {
+        total_deposits: Amount<self.asset>
+        total_borrows: Amount<self.asset>
+        reserve: Amount<self.asset>
+        last_update: Timestamp
+        cumulative_index: Ratio
+    }
+    
+    struct Position {
+        deposited: Amount<self.asset>
+        borrowed: Amount<self.asset>
+        collateral_assets: Set<Asset>
+    }
+    
+    // 操作定义
+    operation deposit(asset: Asset, amount: Amount<asset>) {
+        caller: Lender
+        
+        require {
+            amount > 0
+            not global_paused
+        }
+        
+        // 状态转移
+        transition {
+            accrue_interest(asset)
+            
+            let shares = amount * pools[asset].cumulative_index
+            
+            pools[asset].total_deposits += amount
+            positions[(caller, asset)].deposited += shares
+        }
+        
+        // 资产流声明——编译器验证这与模型层的 flow_conservation 一致
+        flow {
+            amount: asset from caller to self
+        }
+        
+        ensure {
+            pools[asset].total_deposits >= old(pools[asset].total_deposits)
+        }
+        
+        emit Deposited(caller, asset, amount)
+    }
+    
+    operation borrow(asset: Asset, amount: Amount<asset>) {
+        caller: Borrower
+        
+        require {
+            amount > 0
+            amount <= available_liquidity(asset)
+            not global_paused
+            // 引用模型层的抵押约束
+            satisfies LendingCore.collateral_adequacy after {
+                positions[(caller, asset)].borrowed += amount
+            }
+        }
+        
+        transition {
+            accrue_interest(asset)
+            
+            pools[asset].total_borrows += amount
+            positions[(caller, asset)].borrowed += amount
+        }
+        
+        flow {
+            amount: asset from self to caller
+        }
+        
+        ensure {
+            health_factor(caller) >= 1.0
+        }
+    }
+    
+    operation liquidate(borrower: Address, debt_asset: Asset, 
+                         collateral_asset: Asset, amount: Amount<debt_asset>) {
+        caller: Liquidator
+        
+        require {
+            health_factor(borrower) < 1.0
+            amount <= max_liquidatable(borrower, debt_asset)
+        }
+        
+        transition {
+            let collateral_seized = amount * oracle.price(debt_asset, collateral_asset) 
+                                     * (1 + LendingCore.liquidation_penalty)
+            
+            positions[(borrower, debt_asset)].borrowed -= amount
+            positions[(borrower, collateral_asset)].deposited -= collateral_seized
+            positions[(caller, collateral_asset)].deposited += collateral_seized
+        }
+        
+        flow {
+            amount: debt_asset from caller to self
+            collateral_seized: collateral_asset from self to caller
+        }
+        
+        ensure {
+            health_factor(borrower) >= old(health_factor(borrower))
+            // 编译器验证：清算后全局偿付能力不降低
+            satisfies LendingCore.solvency
+        }
+    }
+    
+    // 时间触发过程
+    process accrue_interest(asset: Asset) per block {
+        let elapsed = now - pools[asset].last_update
+        let rate = LendingCore.borrow_rate(asset)  // 引用模型层公式
+        let factor = 1 + rate * elapsed / Year
+        
+        pools[asset].total_borrows *= factor
+        pools[asset].cumulative_index *= factor
+        pools[asset].last_update = now
+    }
+    
+    // 计算函数
+    pure fn health_factor(user: Address): Ratio {
+        let collateral_value = sum over a in positions[user].collateral_assets {
+            positions[(user, a)].deposited * oracle.price(a, USD) 
+            * LendingCore.collateral[a].liquidation_threshold
+        }
+        let debt_value = sum over a in borrowed_assets(user) {
+            positions[(user, a)].borrowed * oracle.price(a, USD)
+        }
+        return collateral_value / debt_value
+    }
+    
+    // 治理
+    governance {
+        mechanism: Timelock(delay: 48.hours)
+        
+        adjustable {
+            LendingCore.base_rate: Range(0, 0.10)
+            LendingCore.slope1: Range(0, 0.20)
+            LendingCore.slope2: Range(0, 3.0)
+            LendingCore.kink: Range(0.5, 0.95)
+            LendingCore.collateral[any].loan_to_value: Range(0, 0.95)
+        }
+        
+        // 治理变更不得违反模型层不变量
+        governance_invariant {
+            any parameter change must satisfy LendingCore.solvency
+                under scenario: current_state
+        }
+    }
+}
+```
+
+协议层的核心设计要点在于 `implements` 关键字。当一个协议声明它实现某个模型时，编译器会执行完整的一致性检查：每个 `operation` 的 `flow` 声明是否符合模型层的流结构、每个 `transition` 完成后模型层的 `invariant` 是否仍然成立、`derive` 公式在协议中被引用时参数类型是否匹配。这种跨层验证是 Coral 区别于现有所有 DeFi 语言的关键。
+
+---
+
+## 六、跨协议组合
+
+DeFi 的真正力量和真正危险都来自可组合性。Coral 将组合提升为语言级语义，而非运行时的偶然行为。
+
+```coral
+// 组合两个协议
+composition FlashLoanArbitrage {
+    use AquaLend
+    use DexProtocol  // 假设另一个实现了 AMM 模型的协议
+    
+    atomic operation flash_arbitrage(
+        borrow_asset: Asset, 
+        amount: Amount<borrow_asset>,
+        path: List<(Asset, DexProtocol.Pool)>
+    ) {
+        // 步骤 1：闪电贷借出
+        let borrowed = AquaLend.flash_borrow(borrow_asset, amount)
+        
+        // 步骤 2：沿路径交换
+        let current = borrowed
+        for (target_asset, pool) in path {
+            current = DexProtocol.swap(pool, current, target_asset)
+        }
+        
+        // 步骤 3：归还本金 + 费用
+        let fee = amount * AquaLend.flash_fee_rate
+        AquaLend.flash_repay(borrow_asset, amount + fee)
+        
+        // 原子性保证：如果 profit <= 0，整个交易回滚
+        ensure {
+            let profit = current - amount - fee
+            profit > 0
+        }
+        
+        // 跨协议流守恒：编译器验证两个协议的资产流总和守恒
+        cross_flow_check {
+            net_flow(caller) == profit
+            net_flow(AquaLend) == fee * reserve_share
+            net_flow(DexProtocol) == sum(swap_fees)
+        }
+    }
+}
+```
+
+### 跨链语义
+
+```coral
+bridge CrossChainLend {
+    chains {
+        ethereum: EVM(chain_id: 1)
+        arbitrum: EVM(chain_id: 42161)
+    }
+    
+    // 跨链消息的形式化模型
+    message_model {
+        latency: bounded(1.minute .. 15.minutes)
+        ordering: eventual_consistency
+        failure_mode: timeout_with_retry(max: 3)
+    }
+    
+    operation cross_chain_deposit(
+        source: ethereum,
+        dest: arbitrum,
+        asset: USDC,
+        amount: Amount<USDC>
+    ) {
+        on source {
+            lock(asset, amount, into: bridge_vault)
+        }
+        
+        relay message DepositIntent(asset, amount, caller) {
+            verification: merkle_proof
+            timeout: 15.minutes
+        }
+        
+        on dest {
+            mint(wrapped(asset), amount, to: caller)
+        }
+        
+        // 跨链不变量
+        invariant bridge_solvency {
+            forall a: Asset =>
+                bridge_vault.balance(a) on source >= 
+                total_minted(wrapped(a)) on dest
+        }
+        
+        // 失败处理
+        on_timeout {
+            on source { unlock(asset, amount, to: caller) }
+        }
+    }
+}
+```
+
+---
+
+## 七、验证与风险系统
+
+Coral 的验证系统是三层融合的核心纽带。
+
+### 7.1 静态验证（编译期）
+
+```coral
+verify AquaLend {
+    // 属性证明：编译器生成 SMT 求解目标
+    
+    property no_fund_loss {
+        description: "任何操作序列都不会导致协议净资产减少（不含设计内的费用分配）"
+        method: induction over operations
+        
+        forall op in AquaLend.operations =>
+            total_assets(after(op)) + fees_distributed(op) >= total_assets(before(op))
+    }
+    
+    property liquidation_profitability {
+        description: "清算者在任何清算操作中都能获利"
+        
+        forall (borrower, debt, collateral, amount) satisfying liquidate.require =>
+            collateral_received_value > debt_repaid_value
+    }
+    
+    property no_reentrancy {
+        description: "没有操作可以在中途被同一调用者重入"
+        method: control_flow_analysis
+        automatic: true
+    }
+}
+```
+
+### 7.2 场景模拟
+
+```coral
+scenario ETH_crash for AquaLend {
+    description: "ETH 价格在 1 小时内下跌 50%"
+    
+    initial_state {
+        pools[ETH].total_deposits = 100_000 ETH
+        pools[USDC].total_deposits = 200_000_000 USDC
+        utilization(ETH) = 0.7
+        oracle.price(ETH, USD) = 3_000
+    }
+    
+    events {
+        t = 0: oracle.price(ETH, USD) drops_to 1_500 over 1.hour
+        t = 0..1.hour: liquidators execute all profitable liquidations
+    }
+    
+    assert {
+        // 协议在极端情况下仍然有偿付能力
+        at t = 1.hour: satisfies LendingCore.solvency
+        
+        // 坏账在可控范围内
+        at t = 1.hour: bad_debt < total_reserves * 0.5
+        
+        // 没有银行挤兑：剩余存款人可以提取
+        forall lender: Lender with deposit in USDC =>
+            can_execute withdraw(USDC, lender.balance)
+    }
+    
+    // Monte Carlo 变体
+    monte_carlo(runs: 10_000) {
+        oracle.price(ETH, USD) ~ GBM(mu: -0.5, sigma: 0.8, dt: 1.hour)
+        liquidator_response_time ~ Exponential(mean: 2.minutes)
+        
+        measure {
+            bad_debt_distribution
+            max_insolvency_depth
+            recovery_time
+        }
+    }
+}
+```
+
+### 7.3 风险拓扑分析
+
+这是从 FMAL 继承的最独特能力——将整个 DeFi 生态建模为风险传播网络：
+
+```coral
+risk_topology DeFiEcosystem {
+    protocols: [AquaLend, DexProtocol, StablecoinProtocol]
+    
+    // 自动分析协议间的依赖关系
+    analyze dependency_graph {
+        AquaLend.oracle -> external risk
+        AquaLend.collateral[USDC] -> StablecoinProtocol.peg_stability
+        DexProtocol.liquidity[ETH/USDC] -> AquaLend.liquidation_efficiency
+    }
+    
+    // 级联风险分析
+    cascade_analysis {
+        trigger: StablecoinProtocol.depeg(deviation: 0.10)
+        
+        propagation {
+            step 1: AquaLend.collateral_value(USDC) drops 10%
+            step 2: AquaLend.liquidations triggered for borderline positions
+            step 3: DexProtocol receives sell pressure on USDC
+            step 4: DexProtocol.slippage increases, further depeg pressure
+        }
+        
+        output: risk_amplification_factor, time_to_cascade, intervention_points
+    }
+}
+```
+
+---
+
+## 八、标准库
+
+Coral 附带一个经过形式化验证的标准库，涵盖最常见的 DeFi 原语：
+
+```coral
+// 标准资产模型
+stdlib::model ERC20Model { ... }
+stdlib::model ERC721Model { ... }
+
+// 标准金融原语
+stdlib::model AMM_ConstantProduct { ... }    // x * y = k
+stdlib::model AMM_StableSwap { ... }          // Curve 风格
+stdlib::model OrderBook { ... }
+stdlib::model LendingPool { ... }
+stdlib::model VaultStrategy { ... }
+stdlib::model PerpetualFutures { ... }
+stdlib::model OptionPayoff { ... }
+
+// 标准风险模型
+stdlib::risk OracleRisk { ... }
+stdlib::risk LiquidityRisk { ... }
+stdlib::risk SmartContractRisk { ... }
+stdlib::risk GovernanceRisk { ... }
+
+// 标准数学库
+stdlib::math FixedPoint256 { ... }
+stdlib::math ContinuousCompounding { ... }
+stdlib::math BlackScholes { ... }
+stdlib::math GeometricBrownianMotion { ... }
+
+// 标准安全模式
+stdlib::security ReentrancyGuard { ... }
+stdlib::security AccessControl { ... }
+stdlib::security Pausable { ... }
+stdlib::security RateLimiter { ... }
+```
+
+---
+
+## 九、工具链
+
+Coral 的工具链围绕"从模型到部署"的完整生命周期设计。
+
+**`coral check`** 执行类型检查、量纲分析和模型层不变量的静态验证。它将不变量编译为 SMT-LIB 格式并调用 Z3/CVC5 求解器，对于无法自动证明的属性给出反例或提示人工辅助证明的位置。
+
+**`coral simulate`** 运行场景模拟和 Monte Carlo 分析。它内置一个快速的协议状态机模拟器，可以在秒级时间内执行数千次场景变体，输出风险度量的概率分布。
+
+**`coral audit`** 生成人类可读的审计报告。报告中每个协议操作都附带其对应的模型层约束、已验证的属性清单和未验证属性的标注。审计师不需要阅读代码——报告本身就是形式化的安全论证。
+
+**`coral compile --target [solidity|move|cosmwasm]`** 将协议层编译为目标平台的可部署代码。编译器保证生成的代码与 Coral 源码具有语义等价性，并在生成代码中嵌入运行时断言作为最后防线。
+
+**`coral graph`** 输出资产流拓扑图、风险依赖图和状态转移图，支持导出为 SVG、JSON 或交互式 Web 可视化。
+
+**`coral fuzz`** 使用基于属性的模糊测试自动搜索违反不变量的操作序列。它理解 Coral 的类型系统，只生成类型合法的输入，大幅提高测试效率。
+
+---
+
+## 十、一个完整示例：稳定币协议
+
+```coral
+// ===== 模型层 =====
+model CDPModel {
+    asset Collateral { volatility_class: high }
+    asset Stablecoin { 
+        target_peg: 1.0 USD
+        volatility_class: stable 
+    }
+    
+    entity Minter
+    entity Keeper       // 清算人
+    entity Treasury
+    
+    relation mint: Flow<Protocol, Minter, Stablecoin>
+        backed_by: Collateral
+        ratio: collateralization_ratio
+    
+    derive collateralization_ratio(vault: Vault): Ratio =
+        vault.collateral_value / vault.debt_value
+    
+    derive global_collateralization: Ratio =
+        total_collateral_value / total_stablecoin_supply
+    
+    invariant over_collateralized {
+        forall v: Vault => collateralization_ratio(v) >= min_ratio
+    }
+    
+    invariant peg_stability {
+        abs(market_price(Stablecoin) - target_peg) <= max_deviation
+        within confidence: 0.99
+    }
+    
+    invariant supply_backed {
+        total_stablecoin_supply <= total_collateral_value / min_ratio
+    }
+    
+    exposure peg_risk {
+        sensitivity collateral_crash {
+            when price(Collateral) drops_by(pct) =>
+                if global_collateralization * (1 - pct) < 1.0 =>
+                    stablecoin becomes under-collateralized
+                    severity: catastrophic
+        }
+        
+        sensitivity bank_run {
+            when redemption_rate > mint_rate sustained_for 24.hours =>
+                collateral_reserve depleting
+                severity: high
+        }
+    }
+}
+
+// ===== 协议层 =====
+protocol SolidStable implements CDPModel {
+    
+    state {
+        vaults: Map<Address, Vault>
+        global: GlobalState
+    }
+    
+    struct Vault {
+        collateral: Amount<Collateral>
+        debt: Amount<Stablecoin>
+        last_fee_update: Timestamp
+    }
+    
+    struct GlobalState {
+        total_collateral: Amount<Collateral>
+        total_debt: Amount<Stablecoin>
+        base_fee_rate: Rate<Annual>
+        min_collateral_ratio: Ratio = 1.5
+        liquidation_ratio: Ratio = 1.3
+        liquidation_penalty: Ratio = 0.13
+    }
+    
+    operation open_vault(collateral_amount: Amount<Collateral>, 
+                          mint_amount: Amount<Stablecoin>) {
+        caller: Minter
+        
+        require {
+            collateral_amount > 0
+            let ratio = (collateral_amount * oracle.price(Collateral, USD)) 
+                        / (mint_amount * 1.0)  // Stablecoin 面值
+            ratio >= global.min_collateral_ratio
+        }
+        
+        transition {
+            vaults[caller] = Vault {
+                collateral: collateral_amount
+                debt: mint_amount
+                last_fee_update: now
+            }
+            global.total_collateral += collateral_amount
+            global.total_debt += mint_amount
+        }
+        
+        flow {
+            collateral_amount: Collateral from caller to self
+            mint_amount: Stablecoin minted to caller
+        }
+        
+        ensure {
+            satisfies CDPModel.over_collateralized
+            satisfies CDPModel.supply_backed
+        }
+    }
+    
+    operation liquidate(vault_owner: Address) {
+        caller: Keeper
+        
+        require {
+            let vault = vaults[vault_owner]
+            CDPModel.collateralization_ratio(vault) < global.liquidation_ratio
+        }
+        
+        transition {
+            let vault = vaults[vault_owner]
+            let debt = vault.debt
+            let penalty = debt * global.liquidation_penalty
+            let collateral_seized = (debt + penalty) / oracle.price(Collateral, USD)
+            
+            vault.debt = 0
+            vault.collateral -= collateral_seized
+            global.total_debt -= debt
+        }
+        
+        flow {
+            debt: Stablecoin from caller to burn
+            collateral_seized: Collateral from self to caller
+        }
+        
+        ensure {
+            // 清算后该金库不再处于危险状态
+            vaults[vault_owner].debt == 0 
+            or CDPModel.collateralization_ratio(vaults[vault_owner]) 
+               >= global.min_collateral_ratio
+            
+            satisfies CDPModel.supply_backed
+        }
+    }
+    
+    // 全局紧急机制
+    emergency global_settlement {
+        trigger: global_collateralization < 1.0 sustained_for 1.hour
+        
+        action {
+            freeze all operations
+            
+            // 按比例分配剩余抵押品
+            forall holder of Stablecoin {
+                let share = holder.balance / global.total_debt
+                let redeemable = global.total_collateral * share
+                allow holder to redeem(redeemable)
+            }
+        }
+    }
+    
+    governance {
+        mechanism: TokenVote(quorum: 0.10, threshold: 0.50) 
+                   then Timelock(delay: 72.hours)
+        
+        adjustable {
+            global.base_fee_rate: Range(0, 0.25)
+            global.min_collateral_ratio: Range(1.1, 3.0)
+            global.liquidation_ratio: Range(1.05, min_collateral_ratio)
+            global.liquidation_penalty: Range(0, 0.25)
+        }
+    }
+}
+
+// ===== 验证 =====
+verify SolidStable {
+    property no_unbacked_minting {
+        forall execution of open_vault =>
+            post(global.total_collateral * oracle.price(Collateral, USD)) 
+            >= post(global.total_debt) * global.min_collateral_ratio
+    }
+    
+    property liquidation_incentive_compatible {
+        forall execution of liquidate =>
+            caller_profit > 0
+            // 清算者始终有经济激励执行清算
+    }
+    
+    property settlement_fairness {
+        on global_settlement =>
+            forall (h1, h2): Stablecoin holders =>
+                h1.redeemed / h1.balance == h2.redeemed / h2.balance
+    }
+}
+
+scenario black_thursday for SolidStable {
+    initial_state {
+        global.total_collateral = 1_000_000 Collateral
+        global.total_debt = 500_000_000 Stablecoin
+        oracle.price(Collateral, USD) = 1_000
+    }
+    
+    events {
+        t = 0: oracle.price(Collateral, USD) drops_to 300 over 2.hours
+        t = 0..2.hours: network_congestion(gas_multiplier: 10x)
+        t = 0..2.hours: keepers operate with delayed transactions
+    }
+    
+    assert {
+        at t = 2.hours: global_settlement not triggered
+            or bad_debt < 50_000_000 Stablecoin
+        
+        at t = 24.hours: system recovers to stable state
+            or global_settlement executed fairly
+    }
+}
+```
+
+---
+
+## 十一、与现有体系的关系
+
+Coral 并非凭空设计。它站在前人的肩膀上：从 FpML 继承了金融产品描述的本体论思想，从 Solidity 和 Move 吸收了链上执行语义的实践经验，从 Daml 学习了以合约为中心的权利义务模型，从 TLA+ 和 Alloy 借鉴了形式规范的表达方式，从 F# 的量纲类型系统获得了编译期物理量检查的灵感。
+
+与它们的区别在于：Coral 是第一个试图在同一语言内同时解决金融语义建模、协议行为定义和形式化安全验证三个问题的 DSL。FpML 只描述不执行，Solidity 只执行不建模，TLA+ 只验证不编译——Coral 用分层架构把三者统一起来，同时保持每一层的概念纯净性。
+
+---
+
+这就是 Coral。它的名字来源于珊瑚——生长在 Reef（礁石）之上，由无数微小的生物体协作构建，最终形成能抵御风暴的生态系统。这正是我们对去中心化金融基础设施的期望：从数学真理出发，经由严格验证，构建出在极端条件下仍然稳固的金融协议。

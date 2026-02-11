@@ -1,0 +1,6 @@
+verify Demo {
+  property p1: true;
+  property p2: 1 + 2 == 3;
+  property p3: (x + 1) > 0;
+}
+

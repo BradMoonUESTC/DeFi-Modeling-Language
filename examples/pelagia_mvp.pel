@@ -1,0 +1,44 @@
+// MVP example focusing on: chain/address/interface/adapter/composition/operation
+
+chain ethereum {
+  chain_id: 1;
+  finality: 12;
+}
+
+address USDC_ETH: Address<ethereum, ERC20> = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
+
+interface IDEX {
+  capability swap(in_asset: Asset, out_asset: Asset, amount_in: Amount<in_asset>) -> Amount<out_asset>;
+}
+
+adapter UniV3SwapAdapter implements IDEX {
+  bind protocol: UniswapV3;
+
+  map swap(in_asset: Asset, out_asset: Asset, amount_in: Amount<in_asset>) {
+    // MVP: typechecker doesn't model external calls yet
+    let out: Amount<out_asset> = amount_in; // wrong in real world, but dimensionally ok
+    return;
+  }
+}
+
+composition FlashArb mode atomic {
+  use adapter UniV3SwapAdapter as D1;
+
+  atomic operation run(asset: Asset, amount: Amount<asset>) {
+    require { true }
+
+    transition {
+      let x: Amount<asset> = amount;
+      let y: Amount<asset> = x;
+      let balance: Amount<asset> = amount;
+      balance += x;
+    }
+
+    flow {
+      x: asset from caller to self;
+    }
+
+    ensure { true }
+  }
+}
+

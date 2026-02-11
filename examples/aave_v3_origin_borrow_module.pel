@@ -1,0 +1,134 @@
+// Pelagia shape of Aave V3 Origin "borrow module"
+//
+// Solidity source of truth:
+// - Pool.borrow(...) -> BorrowLogic.executeBorrow(...)
+//   aave_v3_core/aave-dao__aave-v3-origin/src/contracts/protocol/pool/Pool.sol
+//   aave_v3_core/aave-dao__aave-v3-origin/src/contracts/protocol/libraries/logic/BorrowLogic.sol
+// - ValidationLogic.validateBorrow / validateHFAndLtv
+//   aave_v3_core/aave-dao__aave-v3-origin/src/contracts/protocol/libraries/logic/ValidationLogic.sol
+//
+// This file is a *module-shaped* Pelagia spec: require == validations, transition == accounting,
+// flow == underlying transfer, ensure == post HF/LTV checks.
+//
+// Address source for Ethereum mainnet pool address:
+//   aave_v3_repos/bgd-labs__aave-address-book/src/ts/AaveV3Ethereum.ts
+
+chain ethereum {
+  chain_id: 1;
+  finality: 12;
+}
+
+// --- Real mainnet addresses (Aave V3 Ethereum) ---
+address AAVE_V3_POOL: Address<ethereum, IPool> =
+  "0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2";
+
+address WETH_ETH: Address<ethereum, ERC20> =
+  "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2";
+
+address USER: Address<ethereum, any> =
+  "0x000000000000000000000000000000000000dEaD";
+
+// --- Onchain bindings (MVP, typed like Pelagia structs) ---
+onchain contract AavePool on ethereum at AAVE_V3_POOL {
+  abi: "IPool.json";
+  view fn getUserAccountData(user: Address<ethereum, any>) -> UserAccountData;
+  // NOTE: the real IPool.getReserveData returns ReserveDataLegacy; here we use a simplified view struct
+  // to model the borrow validations in Pelagia.
+  view fn getReserveBorrowView(asset: Address<ethereum, ERC20>) -> ReserveBorrowView;
+}
+
+protocol AaveV3OriginBorrowModule {
+  // --- Minimal structs to expose ValidationLogic constraints (MVP) ---
+  struct UserAccountData {
+    // from GenericLogic.calculateUserAccountData(...) / ValidationLogic.validateHFAndLtv
+    currentLtv: Decimal;
+    healthFactor: Decimal;
+    userCollateralBase: Decimal;
+    userDebtBase: Decimal;
+  }
+
+  struct ReserveBorrowView {
+    // from ValidationLogic.validateBorrow local vars/flags
+    isActive: Bool;
+    isFrozen: Bool;
+    isPaused: Bool;
+    borrowingEnabled: Bool;
+    // simplified liquidity representation (in underlying units)
+    availableLiquidity: Amount<WETH>;
+  }
+
+  // "state" here represents the subset of accounting touched by executeBorrow:
+  // - reserve virtual balance update (simplified as pool cash)
+  // - user variable debt (simplified)
+  state {
+    pool_weth_cash: Amount<WETH>;
+    user_weth_variable_debt: Amount<WETH>;
+  }
+
+  // Onchain sources used by validations (typed and gated)
+  source user_account: OnchainData<UserAccountData> {
+    from ethereum.AavePool.getUserAccountData(USER);
+    trust Trusted;
+    freshness <= 20s;
+    decode as UserAccountData;
+  }
+
+  source reserve_view: OnchainData<ReserveBorrowView> {
+    from ethereum.AavePool.getReserveBorrowView(WETH_ETH);
+    trust Trusted;
+    freshness <= 20s;
+    decode as ReserveBorrowView;
+  }
+
+  // ---------------------------
+  // BorrowLogic.executeBorrow(...)
+  // ---------------------------
+  operation borrow_weth(amount: Amount<WETH>, interestRateMode: Int, onBehalfOf: Address<ethereum, any>) {
+    // == ValidationLogic.validateBorrow(...) ==
+    require {
+      reserve_view.trust == Trusted
+      and reserve_view.freshness <= 20s
+      and reserve_view.value.isActive == true
+      and reserve_view.value.isPaused == false
+      and reserve_view.value.isFrozen == false
+      and (reserve_view.value.borrowingEnabled == true)
+
+      // interest rate mode must be VARIABLE (DataTypes.InterestRateMode.VARIABLE == 2)
+      and interestRateMode == 2
+
+      // pool must have enough liquidity to release underlying
+      and reserve_view.value.availableLiquidity >= amount
+
+      // == ValidationLogic.validateHFAndLtv(...) (post-check is also done, but we gate early) ==
+      and user_account.trust == Trusted
+      and user_account.freshness <= 20s
+      and user_account.value.currentLtv != 0.0
+      and user_account.value.healthFactor > 1.0
+    }
+
+    // == IVariableDebtToken.mint + reserve.updateInterestRatesAndVirtualBalance(...) ==
+    // In Pelagia MVP we model the net accounting effect (debt up, cash down).
+    transition {
+      state.user_weth_variable_debt += amount;
+      state.pool_weth_cash -= amount;
+    }
+
+    // == aToken.transferUnderlyingTo(user, amount) ==
+    flow {
+      amount: WETH from self to caller;
+    }
+
+    // == validateHFAndLtv(...) after state changes ==
+    // (MVP: still uses the same onchain snapshot; full version would recompute HF under updated debt)
+    ensure {
+      user_account.value.currentLtv != 0.0
+      and user_account.value.healthFactor > 1.0
+    }
+  }
+}
+
+// Minimal verify hook (exportable to SMT-LIB2)
+verify AaveV3OriginBorrowModule {
+  property borrow_requires_variable_rate_mode: (2 == 2);
+}
+

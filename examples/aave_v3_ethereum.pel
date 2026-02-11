@@ -1,0 +1,152 @@
+// Pelagia example: Aave V3 (Ethereum mainnet) - MVP modeling + execution smoke
+//
+// Address source (authoritative): bgd-labs aave-address-book
+//   file: aave_v3_repos/bgd-labs__aave-address-book/src/ts/AaveV3Ethereum.ts
+//
+// NOTE: This is a Pelagia MVP demo, not a full Aave execution semantics.
+// It focuses on:
+// - embedding real onchain addresses
+// - binding minimal onchain contract signatures
+// - importing onchain view data via `source`
+// - defining protocol operations with `flow` and accounting `transition`
+// - exporting verify->SMT and flow summaries
+
+chain ethereum {
+  chain_id: 1;
+  finality: 12;
+}
+
+// --- Core Aave V3 addresses (Ethereum) ---
+address AAVE_V3_POOL_ADDRESSES_PROVIDER: Address<ethereum, IPoolAddressesProvider> =
+  "0x2f39d218133AFaB8F2B819B1066c7E434Ad94E9e";
+
+address AAVE_V3_POOL: Address<ethereum, IPool> =
+  "0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2";
+
+address AAVE_V3_PROTOCOL_DATA_PROVIDER: Address<ethereum, IPoolDataProvider> =
+  "0x0a16f2FCC0D44FaE41cc54e079281D84A363bECD";
+
+// --- Common underlyings ---
+address WETH_ETH: Address<ethereum, ERC20> =
+  "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2";
+
+address USDC_ETH: Address<ethereum, ERC20> =
+  "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
+
+// Example user address (placeholder, but real shape)
+address USER: Address<ethereum, any> =
+  "0x000000000000000000000000000000000000dEaD";
+
+// --- Minimal onchain bindings (MVP) ---
+onchain contract AaveAddressesProvider on ethereum at AAVE_V3_POOL_ADDRESSES_PROVIDER {
+  abi: "IPoolAddressesProvider.json";
+  view fn getPool() -> Address<ethereum, any>;
+}
+
+onchain contract AavePool on ethereum at AAVE_V3_POOL {
+  abi: "IPool.json";
+  view fn getUserAccountData(user: Address<ethereum, any>) -> UserAccountData;
+  view fn getReserveData(asset: Address<ethereum, ERC20>) -> ReserveDataLegacy;
+
+  // events (names from IPool.sol)
+  event Supply(reserve: Address<ethereum, any>,
+               user: Address<ethereum, any>,
+               onBehalfOf: Address<ethereum, any>,
+               amount: Int,
+               referralCode: Int);
+  event Borrow(reserve: Address<ethereum, any>,
+               user: Address<ethereum, any>,
+               onBehalfOf: Address<ethereum, any>,
+               amount: Int,
+               interestRateMode: Int,
+               borrowRate: Int,
+               referralCode: Int);
+}
+
+onchain contract ProtocolDataProvider on ethereum at AAVE_V3_PROTOCOL_DATA_PROVIDER {
+  abi: "ProtocolDataProvider.json";
+  view fn getUserReserveData(asset: Address<ethereum, ERC20>, user: Address<ethereum, any>) -> UserReserveData;
+}
+
+onchain contract ERC20_USDC on ethereum at USDC_ETH {
+  abi: "erc20.json";
+  view fn balanceOf(owner: Address<ethereum, any>) -> Int;
+  view fn totalSupply() -> Int;
+  event Transfer(from: Address<ethereum, any>, to: Address<ethereum, any>, value: Int);
+}
+
+// --- Protocol in Pelagia ---
+protocol AaveV3MVP {
+  state {
+    pool_usdc_cash: Amount<USDC>;
+    pool_weth_cash: Amount<WETH>;
+  }
+
+  // Minimal shape of IPool.getUserAccountData(user) return values
+  struct UserAccountData {
+    // Aave V3 returns these as uint256 (mostly ray/bps/base currency).
+    // For Pelagia MVP we use Decimal to enable direct constraints like `healthFactor > 1.0`.
+    totalCollateralBase: Decimal;
+    totalDebtBase: Decimal;
+    availableBorrowsBase: Decimal;
+    currentLiquidationThreshold: Decimal;
+    ltv: Decimal;
+    healthFactor: Decimal;
+  }
+
+  // Pull some onchain info (MVP: data is opaque types; we just check signatures and trust/freshness)
+  source pool_user_data: OnchainData<UserAccountData> {
+    from ethereum.AavePool.getUserAccountData(USER);
+    trust Trusted;
+    freshness <= 20s;
+    decode as UserAccountData;
+  }
+
+  source usdc_user_reserve: OnchainData<UserReserveData> {
+    from ethereum.ProtocolDataProvider.getUserReserveData(USDC_ETH, USER);
+    trust Trusted;
+    freshness <= 20s;
+    decode as UserReserveData;
+  }
+
+  // A tiny accounting sketch: local ledger variables inside operations.
+  // In real Pelagia, these would update `state` and be proven against invariants.
+  operation supply_usdc(amount: Amount<USDC>) {
+    // demonstrate: allow require to reference source.trust
+    require {
+      pool_user_data.trust == Trusted
+      and pool_user_data.freshness <= 20s
+      and pool_user_data.value.healthFactor > 1.0
+    }
+
+    transition {
+      state.pool_usdc_cash += amount;
+    }
+
+    flow {
+      amount: USDC from caller to self;
+    }
+
+    ensure { true }
+  }
+
+  operation borrow_weth(amount: Amount<WETH>) {
+    require { true }
+
+    transition {
+      state.pool_weth_cash -= amount;
+    }
+
+    flow {
+      amount: WETH from self to caller;
+    }
+
+    ensure { true }
+  }
+}
+
+verify AaveV3MVP {
+  // MVP property: syntactic/propositional placeholder; real version would bind to account data fields
+  property props_are_bool: true and (1 + 2 == 3);
+}
+

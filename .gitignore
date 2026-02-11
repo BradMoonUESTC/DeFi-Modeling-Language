@@ -1,0 +1,16 @@
+# Python / virtualenv
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# macOS
+.DS_Store
+
+# Cursor / IDE
+.cursor/
+
+# Large mirrored upstream repos (keep repo lightweight)
+aave_v3_core/
+aave_v3_repos/
+
